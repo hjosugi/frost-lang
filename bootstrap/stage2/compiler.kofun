@@ -11,9 +11,9 @@
 # own full source: any change made by the front end would make the second
 # projection differ.
 
-# The driver alone binds stage2_unicode_scalar_at and stage2_same_file.
-# Neither name is in the ordinary-source builtin tables. Text offsets and
-# chars remain byte-wise; only validated scalar boundaries reach the decoder.
+# The driver and the Core lowerer provide the bounded scalar and file-identity
+# operations. Text offsets and chars are byte-wise; only validated scalar
+# boundaries reach the decoder.
 fn unicode_scalar_width(value: Int) -> Int {
     if value < 128 { return 1 }
     if value < 2048 { return 2 }
@@ -8233,26 +8233,27 @@ fn emit_primary(source: Text, hir: Text, start: Int, end: Int) -> Text {
             }
             return "kofun_find(" + subject + ", " + needle_value + ")"
         }
-        # #1782/#1784. The driver's bounded UTF-8 scalar decode, admitted to
-        # the Core path for self-compilation with read-only authority.
+        # Both host operations have two arguments. Resolve the call first so
+        # an ordinary declaration or lexical binding can shadow either name.
         if open < end && token_text(source, open) == "(" &&
-           name == "stage2_unicode_scalar_at" &&
+           (name == "stage2_unicode_scalar_at" || name == "stage2_same_file") &&
            call_resolves_to_builtin(source, hir, cursor, name) {
-            let value = skip_trivia(source, token_end(source, open))
-            let value_end = argument_end(source, value)
-            let separator = skip_trivia(source, value_end)
-            let offset = skip_trivia(source, token_end(source, separator))
-            let subject = emit_expression(source, hir, value, value_end)
-            if starts_with(subject, "error[") {
-                return subject
+            let left = skip_trivia(source, token_end(source, open))
+            let left_end = argument_end(source, left)
+            let separator = skip_trivia(source, left_end)
+            let right = skip_trivia(source, token_end(source, separator))
+            let left_text = emit_expression(source, hir, left, left_end)
+            if starts_with(left_text, "error[") {
+                return left_text
             }
-            let offset_value = emit_expression(
-                source, hir, offset, argument_end(source, offset))
-            if starts_with(offset_value, "error[") {
-                return offset_value
+            let right_text = emit_expression(
+                source, hir, right, argument_end(source, right))
+            if starts_with(right_text, "error[") {
+                return right_text
             }
-            return "kofun_unicode_scalar_at(" + subject + ", " +
-            offset_value + ")"
+            let mut helper = "kofun_unicode_scalar_at"
+            if name == "stage2_same_file" { helper = "kofun_same_file" }
+            return helper + "(" + left_text + ", " + right_text + ")"
         }
         # #1780. The one-argument Text predicates the compiler's own source
         # uses. `is_xid_continue` pulls the pinned Unicode tables only when
@@ -9135,9 +9136,8 @@ fn builtin_arity(name: Text) -> Int {
     if name == "stage2_list_append" {
         return 2
     }
-    # #1782/#1784. The driver's Unicode scalar decode, admitted to the Core
-    # path for self-compilation with bounded read-only authority.
-    if name == "stage2_unicode_scalar_at" {
+    # The bounded host operations admitted to the Core path by #1782.
+    if name == "stage2_unicode_scalar_at" || name == "stage2_same_file" {
         return 2
     }
     # #1696. The checked origin construction takes the record it validates.
@@ -9272,7 +9272,7 @@ fn builtin_parameter_types(name: Text) -> Text {
         return "TextOrList"
     }
     if name == "contains" || name == "find" || name == "starts_with" ||
-       name == "write_text" {
+       name == "stage2_same_file" || name == "write_text" {
         return "Text|Text"
     }
     if name == "replace" {
@@ -10363,6 +10363,7 @@ fn validate_core_calls(source: Text, hir: Text) -> Text {
                        name == "is_xid_continue" || name == "len" ||
                        name == "starts_with" ||
                        name == "stage2_unicode_scalar_at" ||
+                       name == "stage2_same_file" ||
                        name == "text_slice" || name == "to_text" ||
                        name == "stage2_bytes_empty" ||
                        name == "stage2_bytes_assign_zeroed" ||
@@ -15080,7 +15081,7 @@ fn builtin_return_type(name: Text) -> Text {
         return "Bool"
     }
     if name == "find" || name == "len" ||
-       name == "stage2_unicode_scalar_at" {
+       name == "stage2_unicode_scalar_at" || name == "stage2_same_file" {
         return "Int"
     }
     if name == "read_text" || name == "replace" || name == "text_slice" ||
@@ -18910,6 +18911,83 @@ fn lower_fixed_result_match(
     return "M@@" + to_text(match_end) + "@@" + emitted
 }
 
+# The carrier an inferred binding gets is the carrier its type
+# already names. A nominal record was the one type with no row
+# here, so it fell through to `int64_t` and every later use of
+# the name became a member access on a scalar -- accepted by
+# the checker, rejected by `cc`, in a file the author did not
+# write.
+#
+# The record row derives its C type from
+# `record_c_type_name`, which is what the *annotated* binding
+# path uses, so the two spellings of one binding cannot
+# disagree. It is not written as a call to
+# `call_slot_declaration_prefix`, which carries the same
+# vocabulary: that helper returns a trailing space this site
+# does not want, and it does not know `Decimal`, `Float`, or
+# `DecimalResult`, so folding the two ladders together here
+# would trade this defect for those three.
+fn inferred_local_c_type(source: Text, inferred_type: Text) -> Text {
+    let mut c_type = "int64_t"
+    if inferred_type == "Decimal" {
+        c_type = "KofunDecimal *"
+    } else if inferred_type == "Float" {
+        c_type = "double"
+    } else if inferred_type == "DecimalResult" {
+        c_type = "KofunDecimalResult *"
+    } else if inferred_type == "Text" {
+        c_type = "const char *"
+    } else if inferred_type == "List" {
+        c_type = "KofunCharList"
+    } else if inferred_type == "List[Int]" {
+        c_type = "KofunIntListValue"
+    } else if starts_with(inferred_type, "List[") {
+        c_type = record_list_c_type(
+            text_slice(inferred_type, 5, len(inferred_type) - 1)
+        )
+    } else if inferred_type == "Bytes" {
+        c_type = "KofunBytesValue"
+    } else if record_declaration_start(source, inferred_type) >= 0 {
+        c_type = record_c_type_name(inferred_type)
+    }
+    return c_type
+}
+
+fn emit_print_value(value_type: Text, value: Text, failure_result: Text) -> Text {
+    if value_type == "Decimal" {
+        return "    {\n" +
+        "        KofunDecimal *kofun_value = " + value + ";\n" +
+        "        char *kofun_text = kofun_decimal_to_canonical_text(kofun_value);\n" +
+        "        printf(\"%s\\n\", kofun_text);\n" +
+        "        free(kofun_text);\n" + "    }\n"
+    }
+    if value_type == "Float" {
+        return "    {\n" +
+        "        double kofun_value = " + value + ";\n" +
+        "        printf(\"%.17g\\n\", kofun_value);\n" +
+        "    }\n"
+    }
+    if value_type == "DecimalResult" {
+        return "    {\n" +
+        "        KofunDecimalResult *kofun_value = " + value +
+        ";\n" + "        printf(\"%s\\n\", " +
+        "kofun_decimal_value_division_name(kofun_value));\n" +
+        "    }\n"
+    }
+    if value_type == "Text" {
+        return "    {\n" +
+        "        const char *kofun_value = " + value + ";\n" +
+        "        if (kofun_failed) return " + failure_result + ";\n" +
+        "        printf(\"%s\\n\", kofun_value);\n" +
+        "    }\n"
+    }
+    return "    {\n" +
+    "        int64_t kofun_value = " + value + ";\n" +
+    "        if (kofun_failed) return " + failure_result + ";\n" +
+    "        printf(\"%\" PRId64 \"\\n\", kofun_value);\n" +
+    "    }\n"
+}
+
 fn lower_body(
     source: Text,
     hir: Text,
@@ -19675,44 +19753,7 @@ fn lower_body(
                         return initializer
                     }
                 }
-                # The carrier an inferred binding gets is the carrier its type
-                # already names. A nominal record was the one type with no row
-                # here, so it fell through to `int64_t` and every later use of
-                # the name became a member access on a scalar -- accepted by
-                # the checker, rejected by `cc`, in a file the author did not
-                # write.
-                #
-                # The record row derives its C type from
-                # `record_c_type_name`, which is what the *annotated* binding
-                # path uses, so the two spellings of one binding cannot
-                # disagree. It is not written as a call to
-                # `call_slot_declaration_prefix`, which carries the same
-                # vocabulary: that helper returns a trailing space this site
-                # does not want, and it does not know `Decimal`, `Float`, or
-                # `DecimalResult`, so folding the two ladders together here
-                # would trade this defect for those three.
-                let mut c_type = "int64_t"
-                if inferred_type == "Decimal" {
-                    c_type = "KofunDecimal *"
-                } else if inferred_type == "Float" {
-                    c_type = "double"
-                } else if inferred_type == "DecimalResult" {
-                    c_type = "KofunDecimalResult *"
-                } else if inferred_type == "Text" {
-                    c_type = "const char *"
-                } else if inferred_type == "List" {
-                    c_type = "KofunCharList"
-                } else if inferred_type == "List[Int]" {
-                    c_type = "KofunIntListValue"
-                } else if starts_with(inferred_type, "List[") {
-                    c_type = record_list_c_type(
-                        text_slice(inferred_type, 5, len(inferred_type) - 1)
-                    )
-                } else if inferred_type == "Bytes" {
-                    c_type = "KofunBytesValue"
-                } else if record_declaration_start(source, inferred_type) >= 0 {
-                    c_type = record_c_type_name(inferred_type)
-                }
+                let c_type = inferred_local_c_type(source, inferred_type)
                 if mutable && inferred_type == "List" {
                     return "error[E2S144]: chars produces a read-only List[Text] at byte " +
                         to_text(value_start)
@@ -19813,36 +19854,7 @@ fn lower_body(
                     return "error[E2S15]: print requires a scalar, got List[Text] at byte " +
                         to_text(value_start)
                 }
-                if value_type == "Decimal" {
-                    emitted = emitted + "    {\n" +
-                    "        KofunDecimal *kofun_value = " + value + ";\n" +
-                    "        char *kofun_text = kofun_decimal_to_canonical_text(kofun_value);\n" +
-                    "        printf(\"%s\\n\", kofun_text);\n" +
-                    "        free(kofun_text);\n" + "    }\n"
-                } else if value_type == "Float" {
-                    emitted = emitted + "    {\n" +
-                    "        double kofun_value = " + value + ";\n" +
-                    "        printf(\"%.17g\\n\", kofun_value);\n" +
-                    "    }\n"
-                } else if value_type == "DecimalResult" {
-                    emitted = emitted + "    {\n" +
-                    "        KofunDecimalResult *kofun_value = " + value +
-                    ";\n" + "        printf(\"%s\\n\", " +
-                    "kofun_decimal_value_division_name(kofun_value));\n" +
-                    "    }\n"
-                } else if value_type == "Text" {
-                    emitted = emitted + "    {\n" +
-                    "        const char *kofun_value = " + value + ";\n" +
-                    "        if (kofun_failed) return " + failure_result + ";\n" +
-                    "        printf(\"%s\\n\", kofun_value);\n" +
-                    "    }\n"
-                } else {
-                    emitted = emitted + "    {\n" +
-                    "        int64_t kofun_value = " + value + ";\n" +
-                    "        if (kofun_failed) return " + failure_result + ";\n" +
-                    "        printf(\"%\" PRId64 \"\\n\", kofun_value);\n" +
-                    "    }\n"
-                }
+                emitted = emitted + emit_print_value(value_type, value, failure_result)
                 cursor = skip_trivia(source, token_end(source, call_close))
             }
         } else if statement == "if" &&
@@ -23864,11 +23876,30 @@ fn lower_c_body(source: Text, hir: Text) -> Text {
     # is degradation the call-arguments gate correctly refuses.
     let mut bytes_prelude = ""
     let mut bytes_text_prelude = ""
-    let mut bytes_include = ""
+    let mut stdlib_include = ""
     if source_uses_bytes(source, hir) {
         bytes_prelude = bytes_carrier_prelude()
         bytes_text_prelude = bytes_text_bridge_prelude()
-        bytes_include = "#include <stdlib.h>\n"
+        stdlib_include = "#include <stdlib.h>\n"
+    }
+    let mut identity_includes = ""
+    let mut identity_prelude = ""
+    if source_calls_builtin(source, hir, "stage2_same_file") {
+        stdlib_include = "#include <stdlib.h>\n"
+        identity_includes = "#include <errno.h>\n#include <sys/stat.h>\n"
+        identity_prelude =
+        "static inline int64_t kofun_same_file(const char *input, const char *output) {\n" +
+        "    struct stat left, right;\n" +
+        "    if (strcmp(input, output) == 0) return 1;\n" +
+        "    if (stat(input, &left) == 0) {\n" +
+        "        if (stat(output, &right) == 0) {\n" +
+        "            return left.st_dev == right.st_dev && left.st_ino == right.st_ino;\n" +
+        "        }\n" +
+        "        if (errno == ENOENT) return 0;\n" +
+        "    }\n" +
+        "    kofun_error(\"error[E2S35]: stage2_same_file: file lookup failed before output open\");\n" +
+        "    exit(2);\n" +
+        "}\n"
     }
     # #1666. The bounded C11 command surface is emitted only for a source that
     # can reach it, the way the Bytes carrier is: a program that never spells
@@ -24323,7 +24354,7 @@ fn lower_c_body(source: Text, hir: Text) -> Text {
     "#include <stddef.h>\n" +
     "#include <stdint.h>\n" +
     "#include <stdio.h>\n" +
-    bytes_include + "#include <string.h>\n" + decimal_include +
+    stdlib_include + "#include <string.h>\n" + identity_includes + decimal_include +
     unicode_include + "\n" +
     enum_classic_typedef(source) +
     "typedef const unsigned char *KofunIntList;\n" +
@@ -24484,7 +24515,9 @@ fn lower_c_body(source: Text, hir: Text) -> Text {
     "    memcpy(slot, left, left_width); memcpy(slot + left_width, right, right_width);\n" +
     "    slot[left_width + right_width] = '\\0'; return slot;\n" +
     "}\n" +
-    validation_prelude + replace_prelude + chars_prelude + command_prelude +
+    validation_prelude + replace_prelude + chars_prelude +
+    identity_prelude +
+    command_prelude +
     stream_prelude +
     origin_prelude +
     "static inline int64_t kofun_add(int64_t a, int64_t b) {\n" +
@@ -25495,6 +25528,19 @@ fn expand_bounded_includes(source: Text, bundle: Text) -> Text {
     return expanded + text_slice(source, at, len(source))
 }
 
+# Check destinations in writer order and stop at the first alias or lookup
+# refusal. Core can lower each comparison on its own.
+fn compiler_output_aliases_input(
+    input_path: Text,
+    output_path: Text,
+    ir_path: Text,
+    tokens_path: Text
+) -> Int {
+    if stage2_same_file(input_path, output_path) == 1 { return 1 }
+    if stage2_same_file(input_path, ir_path) == 1 { return 1 }
+    return stage2_same_file(input_path, tokens_path)
+}
+
 fn compile_file(input_path: Text, output_path: Text, ir_path: Text, tokens_path: Text) -> Int {
     return compile_file_outputs(0, "", input_path, output_path, ir_path, tokens_path)
 }
@@ -25509,26 +25555,24 @@ fn compile_file_with_bundle(
     return compile_file_outputs(1, bundle_path, input_path, output_path, ir_path, tokens_path)
 }
 
-fn output_aliases_compiler_input(
-    bundle_supplied: Int, bundle_path: Text, input_path: Text, destination: Text
-) -> Int {
+fn output_aliases_bundled_input(bundle_path: Text, input_path: Text, destination: Text) -> Int {
     if stage2_same_file(input_path, destination) == 1 { return 1 }
-    if bundle_supplied == 1 { return stage2_same_file(bundle_path, destination) }
-    return 0
+    return stage2_same_file(bundle_path, destination)
 }
 
 fn compile_file_outputs(
     bundle_supplied: Int, bundle_path: Text, input_path: Text,
     output_path: Text, ir_path: Text, tokens_path: Text
 ) -> Int {
-    # Each destination is checked against the source and then the supplied
-    # catalog. An explicit empty catalog path still goes through host lookup.
-    let mut alias = output_aliases_compiler_input(bundle_supplied, bundle_path, input_path, output_path)
-    if alias == 0 {
-        alias = output_aliases_compiler_input(bundle_supplied, bundle_path, input_path, ir_path)
-    }
-    if alias == 0 {
-        alias = output_aliases_compiler_input(bundle_supplied, bundle_path, input_path, tokens_path)
+    # Check each destination against the source and then the supplied catalog.
+    # An explicit empty catalog path still goes through host lookup.
+    let mut alias = 0
+    if bundle_supplied == 1 {
+        alias = output_aliases_bundled_input(bundle_path, input_path, output_path)
+        if alias == 0 { alias = output_aliases_bundled_input(bundle_path, input_path, ir_path) }
+        if alias == 0 { alias = output_aliases_bundled_input(bundle_path, input_path, tokens_path) }
+    } else {
+        alias = compiler_output_aliases_input(input_path, output_path, ir_path, tokens_path)
     }
     if alias == 1 {
         print("error[E2S35]: compiler input and output must be distinct")
