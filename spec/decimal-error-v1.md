@@ -31,8 +31,12 @@ turns `task fixed-decimal-profile` red.**
 
 ## The v1 format form
 
-- The v1 form is **`Decimal.format(value, display_scale)`**. If #1251 finds
-  RFC-0015's `Fixed[S].format()` spelling binding, that is #1251's decision.
+- The v1 form is **`Decimal.format(value, display_scale)`**. #1251 decided that
+  a `Fixed[S]` value is also accepted by this form: the explicit display scale
+  is what recovers the trailing zeroes Decimal identity canonicalizes away, and
+  formatting at `S` is the scale-preserving observation RFC-0015 requires.
+  Formatting never rounds; a display scale that would discard a non-zero digit
+  is D007.
 
 ## Authority
 

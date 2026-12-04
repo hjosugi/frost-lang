@@ -1843,6 +1843,26 @@ KofunDecimal *kofun_decimal_value_parse(const char *text, size_t length) {
     return value;
 }
 
+KofunDecimal *kofun_decimal_value_from_fixed(const KofunDecimal *source) {
+    if (source == NULL) decimal_fatal(KOFUN_DECIMAL_MALFORMED);
+    KofunDecimal *value = decimal_arena_push();
+    /*
+     * Rounding to the payload's own scale is exact; it is used here only
+     * because it is the canonicalizing path, so `Fixed[2]`'s `2.00` becomes
+     * the Decimal `2` and never keeps a display scale Decimal identity does
+     * not have.
+     */
+    long scale = source->scale;
+    KofunDecimalStatus status = kofun_decimal_round(
+        source,
+        scale,
+        KOFUN_DECIMAL_HALF_EVEN,
+        value
+    );
+    if (status != KOFUN_DECIMAL_OK) decimal_fatal(status);
+    return value;
+}
+
 static const char *decimal_text_arena_push(char *text) {
     if (decimal_text_arena_count == decimal_text_arena_capacity) {
         size_t capacity = decimal_text_arena_capacity == 0

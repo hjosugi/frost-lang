@@ -378,6 +378,13 @@ KofunDecimal *kofun_decimal_value_divide_rounded(
     KofunDecimalRounding mode
 );
 KofunDecimal *kofun_decimal_value_parse(const char *text, size_t length);
+/*
+ * `Decimal.from_fixed(value)`: the exact canonical Decimal for a Fixed
+ * payload, copied into the arena so it outlives the Fixed owner. The static
+ * scale is not part of Decimal identity, so trailing zeroes canonicalize
+ * away; `kofun_decimal_value_format` is what recovers them at `S`.
+ */
+KofunDecimal *kofun_decimal_value_from_fixed(const KofunDecimal *source);
 const char *kofun_decimal_value_format(
     const KofunDecimal *value,
     long display_scale

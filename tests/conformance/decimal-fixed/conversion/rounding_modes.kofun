@@ -1,0 +1,125 @@
+fn half_up() -> Result[Fixed[2], DecimalError] {
+    return Fixed.from_decimal(1.999, HalfUp)
+}
+
+fn half_even_down() -> Result[Fixed[0], DecimalError] {
+    return Fixed.from_decimal(2.5, HalfEven)
+}
+
+fn half_even_up() -> Result[Fixed[0], DecimalError] {
+    return Fixed.from_decimal(3.5, HalfEven)
+}
+
+fn half_even_negative() -> Result[Fixed[0], DecimalError] {
+    let d: Decimal = -2.5
+    return Fixed.from_decimal(d, HalfEven)
+}
+
+fn half_even_negative_up() -> Result[Fixed[0], DecimalError] {
+    let d: Decimal = -3.5
+    return Fixed.from_decimal(d, HalfEven)
+}
+
+fn toward_zero() -> Result[Fixed[2], DecimalError] {
+    let d: Decimal = -1.999
+    return Fixed.from_decimal(d, TowardZero)
+}
+
+fn floor() -> Result[Fixed[2], DecimalError] {
+    let d: Decimal = -1.999
+    return Fixed.from_decimal(d, Floor)
+}
+
+fn ceiling_positive() -> Result[Fixed[2], DecimalError] {
+    return Fixed.from_decimal(1.001, Ceiling)
+}
+
+fn ceiling_negative() -> Result[Fixed[2], DecimalError] {
+    let d: Decimal = -1.001
+    return Fixed.from_decimal(d, Ceiling)
+}
+
+fn main() -> Int {
+    let a: Result[Fixed[2], DecimalError] = half_up()
+    match take a {
+        Ok(amount) => {
+            print(Decimal.format(amount, 2))
+        },
+        Err(error) => {
+            print(1)
+        },
+    }
+    let b: Result[Fixed[0], DecimalError] = half_even_down()
+    match take b {
+        Ok(amount) => {
+            print(Decimal.format(amount, 0))
+        },
+        Err(error) => {
+            print(1)
+        },
+    }
+    let c: Result[Fixed[0], DecimalError] = half_even_up()
+    match take c {
+        Ok(amount) => {
+            print(Decimal.format(amount, 0))
+        },
+        Err(error) => {
+            print(1)
+        },
+    }
+    let d: Result[Fixed[0], DecimalError] = half_even_negative()
+    match take d {
+        Ok(amount) => {
+            print(Decimal.format(amount, 0))
+        },
+        Err(error) => {
+            print(1)
+        },
+    }
+    let e: Result[Fixed[0], DecimalError] = half_even_negative_up()
+    match take e {
+        Ok(amount) => {
+            print(Decimal.format(amount, 0))
+        },
+        Err(error) => {
+            print(1)
+        },
+    }
+    let f: Result[Fixed[2], DecimalError] = toward_zero()
+    match take f {
+        Ok(amount) => {
+            print(Decimal.format(amount, 2))
+        },
+        Err(error) => {
+            print(1)
+        },
+    }
+    let g: Result[Fixed[2], DecimalError] = floor()
+    match take g {
+        Ok(amount) => {
+            print(Decimal.format(amount, 2))
+        },
+        Err(error) => {
+            print(1)
+        },
+    }
+    let h: Result[Fixed[2], DecimalError] = ceiling_positive()
+    match take h {
+        Ok(amount) => {
+            print(Decimal.format(amount, 2))
+        },
+        Err(error) => {
+            print(1)
+        },
+    }
+    let i: Result[Fixed[2], DecimalError] = ceiling_negative()
+    match take i {
+        Ok(amount) => {
+            print(Decimal.format(amount, 2))
+        },
+        Err(error) => {
+            print(1)
+        },
+    }
+    return 0
+}

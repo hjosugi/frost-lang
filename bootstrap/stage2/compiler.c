@@ -11666,6 +11666,14 @@ static char *emit_primary(
                         "kofun_decimal_value_from_int(%s)",
                         first_value
                     );
+                } else if (strcmp(conversion, "Decimal.from_fixed") == 0) {
+                    char *binding = hir_use_binding_id(hir, first);
+                    buffer_format(
+                        &converted,
+                        "kofun_decimal_value_from_fixed(&k_b%s.value)",
+                        binding
+                    );
+                    free(binding);
                 } else if (strcmp(conversion, "Decimal.round") == 0) {
                     int64_t scale = numeric_member_argument(source, open, 1);
                     int64_t mode = numeric_member_argument(source, open, 2);
@@ -11723,12 +11731,32 @@ static char *emit_primary(
                         scale,
                         argument_end(source, scale)
                     );
+                    char *format_binding = hir_use_binding_id(hir, first);
+                    char *format_type = hir_binding_field(
+                        hir,
+                        format_binding,
+                        5
+                    );
+                    const char *receiver = first_value;
+                    Buffer fixed_receiver;
+                    buffer_init(&fixed_receiver);
+                    if (strncmp(format_type, "Fixed[", 6) == 0) {
+                        buffer_format(
+                            &fixed_receiver,
+                            "&k_b%s.value",
+                            format_binding
+                        );
+                        receiver = fixed_receiver.data;
+                    }
                     buffer_format(
                         &converted,
                         "kofun_decimal_value_format(%s, %s)",
-                        first_value,
+                        receiver,
                         scale_value
                     );
+                    free(fixed_receiver.data);
+                    free(format_type);
+                    free(format_binding);
                     free(scale_value);
                 }
                 free(first_value);
@@ -26701,8 +26729,8 @@ static char *lower_fixed_let_statement(
                 free(emitted.data);
                 return lower_error(
                     "E409",
-                    "a Fixed value is not a Decimal implicitly; there is no "
-                    "v1 `Decimal.from_fixed` in this slice",
+                    "a Fixed value is not a Decimal implicitly; use "
+                    "`Decimal.from_fixed(value)`",
                     value_start
                 );
             }
@@ -31505,6 +31533,7 @@ static const char *numeric_conversion_result(const char *conversion) {
     if (
         strcmp(conversion, "Decimal.from_int") == 0 ||
         strcmp(conversion, "Decimal.from_float") == 0 ||
+        strcmp(conversion, "Decimal.from_fixed") == 0 ||
         strcmp(conversion, "Decimal.round") == 0 ||
         strcmp(conversion, "Decimal.divide") == 0 ||
         strcmp(conversion, "Decimal.parse") == 0
@@ -32418,6 +32447,7 @@ static int64_t numeric_member_expected_arity(const char *member) {
     if (
         strcmp(member, "Decimal.from_int") == 0 ||
         strcmp(member, "Decimal.from_float") == 0 ||
+        strcmp(member, "Decimal.from_fixed") == 0 ||
         strcmp(member, "Decimal.parse") == 0
     ) {
         return 1;
@@ -32525,8 +32555,8 @@ static char *validate_numeric_conversions(
                         buffer_format(
                             &message,
                             "error[E2S102]: unknown conversion `%s` at byte "
-                            "%" PRId64 "; known: from_int, round, divide, "
-                            "format, parse",
+                            "%" PRId64 "; known: from_int, from_fixed, "
+                            "round, divide, format, parse",
                             conversion,
                             cursor
                         );
@@ -32544,6 +32574,60 @@ static char *validate_numeric_conversions(
                             cursor
                         );
                         code = "E2S103";
+                    } else if (
+                        strcmp(conversion, "Decimal.from_fixed") == 0
+                    ) {
+                        int64_t dot = skip_trivia(
+                            source,
+                            token_end(source, cursor)
+                        );
+                        int64_t member = skip_trivia(
+                            source,
+                            token_end(source, dot)
+                        );
+                        int64_t open = skip_trivia(
+                            source,
+                            token_end(source, member)
+                        );
+                        int64_t actual = call_arity(source, open);
+                        /* #1411, same sentinel. */
+                        if (actual >= 0 && actual != 1) {
+                            buffer_format(
+                                &message,
+                                "error[E2S17]: Core function `%s` expects 1 "
+                                "arguments, got %" PRId64 " at byte %" PRId64,
+                                conversion,
+                                actual,
+                                cursor
+                            );
+                            code = "E2S17";
+                        } else {
+                            int64_t argument = skip_trivia(
+                                source,
+                                token_end(source, open)
+                            );
+                            char *argument_type = initializer_type(
+                                source,
+                                hir,
+                                function_open,
+                                argument
+                            );
+                            if (strncmp(argument_type, "Fixed[", 6) != 0) {
+                                buffer_format(
+                                    &message,
+                                    "error[E2S15]: builtin `%s` expects Fixed "
+                                    "for argument 1, got %s at byte %" PRId64,
+                                    conversion,
+                                    argument_type,
+                                    argument
+                                );
+                                code = "E2S15";
+                                span = argument;
+                            } else if (valid_conversion < 0) {
+                                valid_conversion = cursor;
+                            }
+                            free(argument_type);
+                        }
                     } else if (
                         strcmp(conversion, "Decimal.from_int") != 0
                     ) {
@@ -32736,10 +32820,17 @@ static char *validate_decimal_slice5_members(
                                 function_open,
                                 argument
                             );
+                            bool accepted =
+                                expected[0] == '\0' ||
+                                strcmp(actual, expected) == 0;
                             if (
-                                expected[0] != '\0' &&
-                                strcmp(actual, expected) != 0
+                                strcmp(member, "Decimal.format") == 0 &&
+                                index == 0 &&
+                                strncmp(actual, "Fixed[", 6) == 0
                             ) {
+                                accepted = true;
+                            }
+                            if (!accepted) {
                                 Buffer message;
                                 buffer_init(&message);
                                 buffer_format(

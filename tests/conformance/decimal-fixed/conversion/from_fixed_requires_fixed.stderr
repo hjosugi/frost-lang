@@ -1,0 +1,1 @@
+error[E2S15]: builtin `Decimal.from_fixed` expects Fixed for argument 1, got Decimal at byte 59

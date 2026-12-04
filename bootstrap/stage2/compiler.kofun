@@ -7952,6 +7952,16 @@ fn emit_primary(source: Text, hir: Text, start: Int, end: Int) -> Text {
                 return "kofun_decimal_value_from_int(" + emit_expression(
                     source, hir, first, first_end) + ")"
             }
+            if numeric_member == "Decimal.from_fixed" {
+                let binding_id = hir_use_binding_id(hir, first)
+                let binding_type = hir_binding_field(hir, binding_id, 5)
+                if !starts_with(binding_type, "Fixed[") {
+                    return "error[E407]: `Decimal.from_fixed` accepts a Fixed local at byte " +
+                    to_text(first)
+                }
+                return "kofun_decimal_value_from_fixed(&k_b" +
+                binding_id + ".value)"
+            }
             if numeric_member == "Decimal.round" {
                 let scale = numeric_member_argument(source, open, 1)
                 let mode = numeric_member_argument(source, open, 2)
@@ -7978,8 +7988,20 @@ fn emit_primary(source: Text, hir: Text, start: Int, end: Int) -> Text {
             }
             if numeric_member == "Decimal.format" {
                 let scale = numeric_member_argument(source, open, 1)
-                return "kofun_decimal_value_format(" + emit_expression(
-                    source, hir, first, first_end) + ", " + emit_expression(
+                let first_type = initializer_type(
+                    source,
+                    hir,
+                    enclosing_function_open(source, first),
+                    first
+                )
+                let mut receiver = emit_expression(
+                    source, hir, first, first_end)
+                if starts_with(first_type, "Fixed[") {
+                    receiver = "&k_b" +
+                    hir_use_binding_id(hir, first) + ".value"
+                }
+                return "kofun_decimal_value_format(" + receiver + ", " +
+                emit_expression(
                     source, hir, scale, argument_end(source, scale)) + ")"
             }
             if numeric_member == "Decimal.parse" {
@@ -18501,7 +18523,7 @@ fn lower_fixed_let_statement(
             let binding_id = hir_use_binding_id(hir, value_start)
             let binding_type = hir_binding_field(hir, binding_id, 5)
             if starts_with(binding_type, "Fixed[") {
-                return "E@@error[E409]: a Fixed value is not a Decimal implicitly; there is no v1 `Decimal.from_fixed` in this slice at byte " +
+                return "E@@error[E409]: a Fixed value is not a Decimal implicitly; use `Decimal.from_fixed(value)` at byte " +
                 to_text(value_start)
             }
         }
@@ -21484,6 +21506,7 @@ fn decimal_rounding_c_name(name: Text) -> Text {
 # than calling them unknown.
 fn numeric_conversion_result(conversion: Text) -> Text {
     if conversion == "Decimal.from_int" || conversion == "Decimal.from_float" ||
+       conversion == "Decimal.from_fixed" ||
        conversion == "Decimal.round" || conversion == "Decimal.divide" ||
        conversion == "Decimal.parse" {
         return "Decimal"
@@ -22002,7 +22025,8 @@ fn validate_numeric_annotations(source: Text, hir: Text) -> Text {
 # Arity and ordinary argument types for the bounded numeric member surface.
 # A blank expected type marks the rounding-mode slot, validated by name below.
 fn numeric_member_expected_arity(member: Text) -> Int {
-    if member == "DecimalError.code" || member == "Decimal.from_int" || member == "Decimal.from_float" {
+    if member == "DecimalError.code" || member == "Decimal.from_int" || member == "Decimal.from_float" ||
+       member == "Decimal.from_fixed" {
         return 1
     }
     if member == "Float.from_decimal" || member == "Decimal.format" {
@@ -22098,7 +22122,7 @@ fn validate_numeric_conversions(source: Text, hir: Text) -> Text {
                     if len(result) == 0 {
                         return "error[E2S102]: unknown conversion `" +
                         conversion + "` at byte " + to_text(cursor) +
-                        "; known: from_int, round, divide, format, parse"
+                        "; known: from_int, from_fixed, round, divide, format, parse"
                     }
                     if conversion == "Decimal.from_float" ||
                        conversion == "Float.from_decimal" {
@@ -22154,7 +22178,25 @@ fn validate_numeric_conversions(source: Text, hir: Text) -> Text {
                                 function_open,
                                 argument
                             )
-                            if len(expected) > 0 && actual_type != expected {
+                            let mut accepted = len(expected) > 0 &&
+                            actual_type == expected
+                            if conversion == "Decimal.from_fixed" {
+                                accepted = starts_with(actual_type, "Fixed[")
+                                if !accepted {
+                                    return "error[E2S15]: builtin `" +
+                                    conversion +
+                                    "` expects Fixed for argument " +
+                                    to_text(index + 1) + ", got " +
+                                    actual_type + " at byte " +
+                                    to_text(argument)
+                                }
+                            }
+                            if conversion == "Decimal.format" &&
+                               index == 0 &&
+                               starts_with(actual_type, "Fixed[") {
+                                accepted = true
+                            }
+                            if len(expected) > 0 && !accepted {
                                 return "error[E2S15]: builtin `" + conversion +
                                 "` expects " + expected + " for argument " +
                                 to_text(index + 1) + ", got " + actual_type +
