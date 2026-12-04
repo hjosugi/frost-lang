@@ -397,9 +397,18 @@ use `match take` to take ownership of the value or the error.
 `task decimal-fixed-carrier` exercises these forms on the C11 backend and
 injects allocation failures to verify cleanup.
 
-RFC-0015 specifies exact conversion back to Decimal, formatting at scale
-`S`, exact same-scale addition and subtraction, and multiplication with an
-explicit scale-sum result. Those operations belong to later checkpoints.
+`Decimal.from_fixed(value)` is the exact back conversion: the canonical Decimal
+identity drops the trailing zeroes `Fixed[S]` carries, so `Fixed[2] 2.00`
+converts to Decimal `2`. `Decimal.format(value, S)` observes a `Fixed[S]`
+value at its static scale and is the scale-preserving form; it never rounds.
+These two conversions are explicit in both directions, and an assignment,
+argument, return, comparison, or arithmetic operation never converts
+implicitly. `task decimal-fixed-conversion` exercises every rounding mode,
+both signs, the canonical back conversion, and the implicit-conversion
+refusals.
+
+RFC-0015's exact same-scale addition and subtraction, and multiplication with
+an explicit scale-sum result, belong to later checkpoints.
 Fixed division remains deferred to the explicit Decimal division API.
 
 ### Interim profile: `runtime-scale/v1`

@@ -1,0 +1,9 @@
+fn cents() -> Result[Fixed[2], DecimalError] {
+    let d: Decimal = 1.5
+    let amount: Fixed[2] = d
+    return Ok(amount)
+}
+
+fn main() -> Int {
+    return 0
+}
