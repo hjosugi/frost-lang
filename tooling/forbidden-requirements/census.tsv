@@ -163,6 +163,7 @@ cc	invoke	1	required-today	required	tests/conformance/concurrency/ownership/chec
 cc	invoke	1	required-today	required	tests/conformance/concurrency/runtime/run.sh
 cc	invoke	7	required-today	required	tests/conformance/const-generics/run.sh
 cc	invoke	4	required-today	required	tests/conformance/decimal-fixed/carrier/run.sh
+cc	invoke	2	required-today	required	tests/conformance/decimal-fixed/conversion/run.sh
 cc	invoke	1	required-today	required	tests/conformance/decimal-fixed/runtime/check.sh
 cc	invoke	4	required-today	required	tests/conformance/decimal/run.sh
 cc	invoke	10	required-today	required	tests/conformance/discovery/run.sh
@@ -330,6 +331,7 @@ node	invoke	2	required-today	required	tests/conformance/command-operands/run.sh
 node	invoke	1	required-today	required	tests/conformance/concurrency/ownership/run.sh
 node	invoke	2	required-today	required	tests/conformance/concurrency/runtime/run.sh
 node	invoke	2	required-today	required	tests/conformance/decimal-fixed/carrier/run.sh
+node	invoke	2	required-today	required	tests/conformance/decimal-fixed/conversion/run.sh
 node	invoke	2	required-today	required	tests/conformance/decimal-fixed/identity/run.sh
 node	invoke	7	required-today	required	tests/conformance/effects/pure-boundary/run.sh
 node	invoke	5	required-today	required	tests/conformance/effects/pure-io/run.sh
@@ -724,6 +726,7 @@ shell-build-driver	source	1	required-today	required	tests/conformance/concurrenc
 shell-build-driver	source	1	required-today	required	tests/conformance/concurrency/runtime/run.sh
 shell-build-driver	source	1	required-today	required	tests/conformance/const-generics/run.sh
 shell-build-driver	source	1	required-today	required	tests/conformance/decimal-fixed/carrier/run.sh
+shell-build-driver	source	1	required-today	required	tests/conformance/decimal-fixed/conversion/run.sh
 shell-build-driver	source	1	required-today	required	tests/conformance/decimal-fixed/identity/run.sh
 shell-build-driver	source	1	required-today	required	tests/conformance/decimal-fixed/runtime/check.sh
 shell-build-driver	source	1	required-today	required	tests/conformance/decimal/run.sh
